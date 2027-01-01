@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 from pathlib import Path
 
 from astrbot.api import AstrBotConfig, logger
@@ -13,6 +14,22 @@ from .avatars import AvatarCache
 from .runtime import Runtime, command_map
 
 COMMANDS = command_map("astrbot")
+
+# AstrBot 的 aiocqhttp 适配器会把 At 段渲染成 " @昵称(QQ号) " 拼进 message_str，
+# 偷菜目标只从 At 段提取，这段适配器注入的渲染文本不属于用户手打的附加参数，
+# 必须在解析 steal 参数时剔除，否则会被 runtime 的"不得附加其他文字"校验误判。
+_AT_RENDERED_TEXT = re.compile(r"@.*?\(\d+\)")
+
+
+def parse_arguments(action: str, arguments: str) -> str:
+    """从 message_str 中提取真正的用户附加参数。
+
+    steal 的目标由 At 段单独提取，这里剔除适配器渲染进 message_str 的
+    " @昵称(QQ号) " 文本，让 runtime 只看到用户手打的附加文字。
+    """
+    if action == "steal" and arguments:
+        return _AT_RENDERED_TEXT.sub("", arguments).strip()
+    return arguments
 
 
 class FarmPlugin(Star):
@@ -58,7 +75,7 @@ class FarmPlugin(Star):
         if not parts or parts[0] not in COMMANDS:
             return
         action = COMMANDS[parts[0]]
-        arguments = parts[1] if len(parts) == 2 else ""
+        arguments = parse_arguments(action, parts[1] if len(parts) == 2 else "")
         target = None
         if action == "steal":
             mentions = [
